@@ -83,12 +83,14 @@ Group 1:
                                   Run a command.
   command-low-priority            Run a command.
 
+Group 2:
+  command-3  Group command.
+
 Group 3:
   command-4  Run a command.
 
 Commands:
   command-5  Run a command.
-  command-3  Group command.
   command-6  Run a command.
 ```
 

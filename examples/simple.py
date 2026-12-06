@@ -1,6 +1,7 @@
 """Simple app."""
 
 import click
+
 from click_groups import GroupedGroup
 
 

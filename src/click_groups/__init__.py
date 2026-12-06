@@ -2,7 +2,7 @@
 
 from importlib.metadata import PackageNotFoundError, version
 
-from click_groups.core import GroupedGroup, _click7
+from click_groups.core import GroupedGroup
 
 try:
     __version__ = version("click-groups")
@@ -12,4 +12,4 @@ except PackageNotFoundError:
 __author__ = "Lukasz G. Migas"
 __email__ = "lukas.migas@yahoo.com"
 
-__all__ = ["GroupedGroup", "_click7"]
+__all__ = ["GroupedGroup"]

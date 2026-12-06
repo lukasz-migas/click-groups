@@ -1,222 +1,173 @@
 """Core functionality."""
 
+from __future__ import annotations
+
 import typing as ty
 
 import click
 
+DEFAULT_HELP_GROUP = "Commands"
 
-_click7 = click.__version__[0] >= "7"
+CommandT = ty.TypeVar("CommandT", bound=click.Command)
 
 
 class GroupedGroup(click.Group):
-    """Override click group to enable ordering and grouping.
+    """Override click group to enable ordering, grouping and aliasing of commands.
 
     See: https://stackoverflow.com/questions/47972638/how-can-i-define-the-order-of-click-sub-commands-in-help
     See: https://stackoverflow.com/questions/57066951/divide-click-commands-into-sections-in-cli-documentation
     """
 
-    def __init__(self, *args, **kwargs):
-        # dictionary containing priority of each command
-        self.priorities = {}
-        # dictionary containing list of commands for each help group
-        self.help_groups = {}
-        # dictionary containing priority of each help group
-        self.help_groups_priority = {}
-        # commands
-        self.command_to_alias = {}
-        # alises
-        self.alias_to_command = {}
+    def __init__(self, *args: ty.Any, **kwargs: ty.Any) -> None:
+        # priority of each command
+        self.priorities: dict[str, int] = {}
+        # list of commands in each help group
+        self.help_groups: dict[str, list[str]] = {}
+        # priority of each help group
+        self.help_groups_priority: dict[str, int] = {}
+        # aliases of each command
+        self.command_to_alias: dict[str, list[str]] = {}
+        # command that each alias points to
+        self.alias_to_command: dict[str, str] = {}
         super().__init__(*args, **kwargs)
 
-    # noinspection PyAttributeOutsideInit
-    def get_help(self, ctx) -> str:
-        """Get help."""
-        return super().get_help(ctx)
-
-    def get_command(self, ctx, cmd_name):
-        cmd_name = self.resolve_alias(cmd_name)
-        command = super().get_command(ctx, cmd_name)
-        if command:
-            return command
-        return None
+    def get_command(self, ctx: click.Context, cmd_name: str) -> click.Command | None:
+        """Return the command registered under `cmd_name`, which can also be an alias."""
+        return super().get_command(ctx, self.resolve_alias(cmd_name))
 
     def resolve_alias(self, cmd_name: str) -> str:
-        if cmd_name in self.alias_to_command:
-            return self.alias_to_command[cmd_name]
-        return cmd_name
+        """Return the command name that `cmd_name` is an alias of, or `cmd_name` if it is not an alias."""
+        return self.alias_to_command.get(cmd_name, cmd_name)
 
-    def list_commands(self, ctx: click.Context) -> ty.Iterable[str]:
-        """Reorder the list of commands when listing the help."""
-        commands = super().list_commands(ctx)
-        return (c[1] for c in sorted((self.priorities.get(command, 1), command) for command in commands))
+    def list_commands(self, ctx: click.Context) -> list[str]:
+        """Return command names ordered by priority, then by name."""
+        return sorted(super().list_commands(ctx), key=lambda name: (self.priorities.get(name, 1), name))
 
-    def sort_commands_with_help(self, commands_with_help: ty.List[ty.Tuple[str, str]]) -> ty.List[ty.Tuple[str, str]]:
-        """Sort commands with help."""
+    def sort_commands_with_help(self, commands_with_help: list[tuple[str, str]]) -> list[tuple[str, str]]:
+        """Sort (name, help) rows by command priority."""
         return sorted(
             commands_with_help, key=lambda x: self.priorities[x[0] if " (" not in x[0] else x[0].split(" (")[0]]
         )
 
     def add_command(
         self,
-        cmd,
-        name=None,
-        priority: ty.Optional[int] = None,
-        help_group: ty.Optional[str] = None,
-        help_group_priority: ty.Optional[int] = None,
-        aliases: ty.Optional[list[str]] = None,
+        cmd: click.Command,
+        name: str | None = None,
+        priority: int | None = None,
+        help_group: str | None = None,
+        help_group_priority: int | None = None,
+        aliases: list[str] | None = None,
     ) -> None:
-        """Add command."""
-        aliases = aliases or []
+        """Add a command, optionally setting its priority, help group and aliases.
+
+        Commands added without any of these are put in the default help group with priority 1.
+        """
         super().add_command(cmd, name)
-        if priority is not None:
-            cmd.priority = priority
-        if help_group is not None:
-            cmd.help_group = help_group
-        if help_group_priority is not None:
-            cmd.help_group_priority = help_group_priority
-        if cmd.name not in self.priorities:
-            self.priorities[cmd.name] = priority if priority is not None else 100
-        if help_group:  # or cmd.name not in self.help_used:
-            help_group = help_group or "Commands"
-            self.help_groups.setdefault(help_group, [])
-            if cmd.name not in self.help_groups[help_group]:
-                self.help_groups[help_group].append(cmd.name)
-        if help_group not in self.help_groups_priority:
-            self.help_groups_priority[help_group] = help_group_priority or 1
-        if help_group_priority is not None:
-            self.help_groups_priority[help_group] = help_group_priority
-        if aliases:
-            name = cmd.name
-            if name is None:
-                raise TypeError("Command has no name.")
-            self.command_to_alias[name] = aliases
-            for alias in aliases:
-                self.alias_to_command[alias] = cmd.name
+        if priority is None and help_group is None and help_group_priority is None and not aliases:
+            return  # registered with defaults by `_update_extras`, or by the `command`/`group` decorators
+        self._register(
+            name or cmd.name,
+            priority if priority is not None else 1,
+            help_group or DEFAULT_HELP_GROUP,
+            help_group_priority,
+            aliases,
+        )
 
-    def command(
+    def command(  # type: ignore[override, unused-ignore]
         self,
-        *args,
-        priority=1,
-        help_group: str = "Commands",
-        help_group_priority: ty.Optional[int] = None,
-        aliases: ty.Optional[list[str]] = None,
-        **kwargs,
-    ) -> ty.Callable:
-        """Override command initialization by providing additional attributes."""
-        priorities = self.priorities
-        help_groups = self.help_groups
-        help_groups_priority = self.help_groups_priority
+        *args: ty.Any,
+        priority: int = 1,
+        help_group: str = DEFAULT_HELP_GROUP,
+        help_group_priority: int | None = None,
+        aliases: list[str] | None = None,
+        **kwargs: ty.Any,
+    ) -> ty.Callable[[ty.Callable[..., ty.Any]], click.Command]:
+        """Return a decorator that creates a command, with extra priority, help group and aliases options."""
+        decorator: ty.Callable[[ty.Callable[..., ty.Any]], click.Command] = super().command(*args, **kwargs)
+        return self._with_extras(decorator, priority, help_group, help_group_priority, aliases)
 
-        aliases = aliases or []
-        if help_group not in help_groups_priority:
-            help_groups_priority[help_group] = help_group_priority or 1
-        if help_group_priority is not None:
-            help_groups_priority[help_group] = help_group_priority
-
-        def decorator(f):
-            cmd = super(GroupedGroup, self).command(*args, **kwargs)(f)
-            cmd.priority = priority
-            cmd.help_group = help_group
-            cmd.help_group_priority = help_group_priority
-            cmd.aliases = aliases
-            priorities[cmd.name] = priority
-            help_groups.setdefault(help_group, [])
-            if cmd.name not in help_groups[help_group]:
-                help_groups[help_group].append(cmd.name)
-            if aliases:
-                self.command_to_alias[cmd.name] = aliases
-                for alias in aliases:
-                    self.alias_to_command[alias] = cmd.name
-            return cmd
-
-        return decorator
-
-    def group(
+    def group(  # type: ignore[override, unused-ignore]
         self,
-        *args,
-        priority=1,
-        help_group: str = "Commands",
-        help_group_priority: ty.Optional[int] = None,
-        aliases: ty.Optional[list[str]] = None,
-        **kwargs,
-    ):
-        """Override group initialization by providing additional attributes."""
-        cls = kwargs.pop("cls", GroupedGroup)
-        priorities = self.priorities
-        help_groups = self.help_groups
-        help_groups_priority = self.help_groups_priority
+        *args: ty.Any,
+        priority: int = 1,
+        help_group: str = DEFAULT_HELP_GROUP,
+        help_group_priority: int | None = None,
+        aliases: list[str] | None = None,
+        **kwargs: ty.Any,
+    ) -> ty.Callable[[ty.Callable[..., ty.Any]], click.Group]:
+        """Return a decorator that creates a sub-group, with extra priority, help group and aliases options.
 
-        aliases = aliases or []
-        if help_group not in help_groups_priority:
-            help_groups_priority[help_group] = help_group_priority or 1
-        if help_group_priority is not None:
-            help_groups_priority[help_group] = help_group_priority
+        The sub-group is a `GroupedGroup` unless `cls` is given.
+        """
+        kwargs.setdefault("cls", GroupedGroup)
+        decorator: ty.Callable[[ty.Callable[..., ty.Any]], click.Group] = super().group(*args, **kwargs)
+        return self._with_extras(decorator, priority, help_group, help_group_priority, aliases)
 
-        decorator = super().group(*args, cls=cls, **kwargs)
-        if not aliases:
-            return decorator
+    def _with_extras(
+        self,
+        decorator: ty.Callable[[ty.Callable[..., ty.Any]], CommandT],
+        priority: int,
+        help_group: str,
+        help_group_priority: int | None,
+        aliases: list[str] | None,
+    ) -> ty.Callable[[ty.Callable[..., ty.Any]], CommandT]:
+        """Wrap a click decorator so that the command it creates is registered with the extra options."""
 
-        def _decorator(f):
+        def _decorator(f: ty.Callable[..., ty.Any]) -> CommandT:
             cmd = decorator(f)
-            cmd.priority = priority
-            cmd.help_group = help_group
-            cmd.help_group_priority = help_group_priority
-            cmd.aliases = aliases
-            priorities[cmd.name] = priority
-            help_groups.setdefault(help_group, [])
-            if cmd.name not in help_groups[help_group]:
-                help_groups[help_group].append(cmd.name)
-            if aliases:
-                self.command_to_alias[cmd.name] = aliases
-                for alias in aliases:
-                    self.alias_to_command[alias] = cmd.name
+            self._register(cmd.name, priority, help_group, help_group_priority, aliases)
             return cmd
 
         return _decorator
 
+    def _register(
+        self,
+        name: str | None,
+        priority: int,
+        help_group: str,
+        help_group_priority: int | None,
+        aliases: list[str] | None,
+    ) -> None:
+        """Record the priority, help group and aliases of a command."""
+        if name is None:
+            raise TypeError("Command has no name.")
+        self.priorities[name] = priority
+        names = self.help_groups.setdefault(help_group, [])
+        if name not in names:
+            names.append(name)
+        if help_group_priority is not None:
+            self.help_groups_priority[help_group] = help_group_priority
+        else:
+            self.help_groups_priority.setdefault(help_group, 1)
+        if aliases:
+            self.command_to_alias[name] = aliases
+            for alias in aliases:
+                self.alias_to_command[alias] = name
+
     def _update_extras(self) -> None:
-        """Update command information."""
-        for cmd in self.commands.values():
-            priority = cmd.priority if hasattr(cmd, "priority") else 1
-            help_group = cmd.help_group if hasattr(cmd, "help_group") else "Commands"
-            help_group_priority = cmd.help_group_priority if hasattr(cmd, "help_group_priority") else 1
-            if cmd.name not in self.priorities or priority is not None:
-                self.priorities[cmd.name] = priority
-            if help_group:
-                self.help_groups.setdefault(help_group, [])
-                if cmd.name not in self.help_groups[help_group]:
-                    self.help_groups[help_group].append(cmd.name)
-            if help_group not in self.help_groups_priority:
-                self.help_groups_priority[help_group] = help_group_priority or 100
-            if help_group_priority is not None:
-                self.help_groups_priority[help_group] = help_group_priority
+        """Register commands that were added without any extra options in the default help group."""
+        registered = {name for names in self.help_groups.values() for name in names}
+        for name in self.commands:
+            if name not in registered:
+                self._register(name, 1, DEFAULT_HELP_GROUP, None, None)
 
     def format_commands(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
-        """Format commands."""
+        """Write the commands to the help page, split into help groups."""
         self._update_extras()
 
-        max_len = 0
-        for cmd in self.list_commands(ctx):
-            if cmd:
-                max_len = max(max_len, len(cmd))
-
+        max_len = max((len(name) for name in self.list_commands(ctx)), default=0)
         limit = formatter.width - 6 - max_len
         for help_group in sorted(self.help_groups, key=lambda x: self.help_groups_priority[x]):
-            commands = self.help_groups[help_group]
             rows = []
-            for subcommand in commands:
-                cmd = self.get_command(ctx, subcommand)
-                if cmd is None:
+            for name in self.help_groups[help_group]:
+                cmd = self.get_command(ctx, name)
+                if cmd is None or cmd.hidden:
                     continue
-                if hasattr(cmd, "hidden") and cmd.hidden:
-                    continue
-                if subcommand in self.command_to_alias:
-                    aliases = self.command_to_alias[subcommand]
-                    aliases = ",".join(sorted(aliases))
-                    subcommand = f"{subcommand} ({aliases})"
-                rows.append((subcommand, cmd.get_short_help_str(limit)))
+                label = name
+                if name in self.command_to_alias:
+                    label = f"{name} ({','.join(sorted(self.command_to_alias[name]))})"
+                rows.append((label, cmd.get_short_help_str(limit)))
 
             if rows:
-                rows = self.sort_commands_with_help(rows)
                 with formatter.section(help_group):
-                    formatter.write_dl(rows)
+                    formatter.write_dl(self.sort_commands_with_help(rows))

@@ -2,7 +2,7 @@ import click
 import pytest
 from click.testing import CliRunner
 
-from click_groups import GroupedGroup, _click7
+from click_groups import GroupedGroup
 
 
 @pytest.fixture(scope="function")
@@ -41,9 +41,10 @@ def test_foobar(runner):
 
 
 TEST_INVALID = """Usage: cli [OPTIONS] COMMAND [ARGS]...
-{}
+Try 'cli --help' for help.
+
 Error: No such command 'bar'.
-""".format("Try 'cli --help' for help.\n" if _click7 else "")
+"""
 
 
 def test_invalid(runner):

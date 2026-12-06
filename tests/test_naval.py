@@ -24,7 +24,7 @@ def fleet():
 @click.argument("name")
 def ship_new(name):
     """Creates a new ship."""
-    click.echo("Created ship %s" % name)
+    click.echo(f"Created ship {name}")
 
 
 @fleet.command("move", aliases=["float", "navigate"])
